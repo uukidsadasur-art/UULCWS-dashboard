@@ -976,101 +976,115 @@ function getFilteredData() {
   } 
   
   else if (state.viewMode === 'weekly') {
-    // Filter data for the selected month of the active year only
-    const monthData = state.allData.filter(r => r.date.startsWith(`${year}-${month}`));
-    
-    // Group into Week 1 (day 1-7), Week 2 (day 8-14), Week 3 (day 15-21), Week 4 (day 22-28), Week 5 (day 29+)
-    const weeklyGroups = {
-      'Week 1': [],
-      'Week 2': [],
-      'Week 3': [],
-      'Week 4': []
-    };
-    
-    if (monthData.length > 28) {
-      weeklyGroups['Week 5'] = [];
-    }
-    
-    monthData.forEach(r => {
-      const p = r.date.split('-');
-      if (p.length < 3) return;
-      const dVal = parseInt(p[2]);
-      
-      if (dVal >= 1 && dVal <= 7) {
-        weeklyGroups['Week 1'].push(r);
-      } else if (dVal >= 8 && dVal <= 14) {
-        weeklyGroups['Week 2'].push(r);
-      } else if (dVal >= 15 && dVal <= 21) {
-        weeklyGroups['Week 3'].push(r);
-      } else if (dVal >= 22 && dVal <= 28) {
-        weeklyGroups['Week 4'].push(r);
-      } else if (dVal >= 29) {
-        if (weeklyGroups['Week 5']) {
-          weeklyGroups['Week 5'].push(r);
-        } else {
-          weeklyGroups['Week 4'].push(r);
-        }
+    const isRange = start !== end;
+    const isSameMonth = isRange && start.slice(0, 7) === end.slice(0, 7);
+
+    if (!isRange || isSameMonth) {
+      // Single day (show all weeks of that month) OR range within the same month (show only selected weeks)
+      const sourceData = isRange
+        ? state.allData.filter(r => r.date >= start && r.date <= end)
+        : state.allData.filter(r => r.date.startsWith(`${year}-${month}`));
+
+      const weeklyGroups = {};
+      sourceData.forEach(r => {
+        const p = r.date.split('-');
+        if (p.length < 3) return;
+        const dVal = parseInt(p[2]);
+        let wk = 'Week 1';
+        if (dVal >= 1 && dVal <= 7) wk = 'Week 1';
+        else if (dVal >= 8 && dVal <= 14) wk = 'Week 2';
+        else if (dVal >= 15 && dVal <= 21) wk = 'Week 3';
+        else if (dVal >= 22 && dVal <= 28) wk = 'Week 4';
+        else wk = 'Week 5';
+        if (!weeklyGroups[wk]) weeklyGroups[wk] = [];
+        weeklyGroups[wk].push(r);
+      });
+
+      const activeWeeks = Object.keys(weeklyGroups).sort();
+      chartData = activeWeeks.map(wk => {
+        const stats = computePeriodStats(weeklyGroups[wk]);
+        return { x: wk, rawX: wk, ...stats };
+      });
+      data = chartData;
+
+      if (isRange) {
+        aggregatedRecord = computePeriodStats(sourceData);
+        aggregatedRecord.dateLabel = `รายสัปดาห์ ช่วงวันที่ ${formatThaiDateFull(start)} ถึง ${formatThaiDateFull(end)}`;
+      } else {
+        const selectedDay = parseInt(day);
+        let activeWk = 'Week 1';
+        if (selectedDay >= 1 && selectedDay <= 7) activeWk = 'Week 1';
+        else if (selectedDay >= 8 && selectedDay <= 14) activeWk = 'Week 2';
+        else if (selectedDay >= 15 && selectedDay <= 21) activeWk = 'Week 3';
+        else if (selectedDay >= 22 && selectedDay <= 28) activeWk = 'Week 4';
+        else activeWk = weeklyGroups['Week 5'] ? 'Week 5' : 'Week 4';
+        aggregatedRecord = computePeriodStats(weeklyGroups[activeWk] || []);
+        aggregatedRecord.dateLabel = `สัปดาห์ ${activeWk} ของเดือน${THAI_MONTHS_FULL[month]} พ.ศ. ${parseInt(year) + 543}`;
       }
-    });
-    
-    const activeWeeks = Object.keys(weeklyGroups);
-    chartData = activeWeeks.map(wk => {
-      const group = weeklyGroups[wk];
-      const stats = computePeriodStats(group);
-      return {
-        x: wk,
-        rawX: wk,
-        ...stats
-      };
-    });
-    
-    data = chartData;
-    
-    // Determine which week group the selected start date belongs to
-    const selectedDay = parseInt(day);
-    let activeWk = 'Week 1';
-    if (selectedDay >= 1 && selectedDay <= 7) activeWk = 'Week 1';
-    else if (selectedDay >= 8 && selectedDay <= 14) activeWk = 'Week 2';
-    else if (selectedDay >= 15 && selectedDay <= 21) activeWk = 'Week 3';
-    else if (selectedDay >= 22 && selectedDay <= 28) activeWk = 'Week 4';
-    else if (selectedDay >= 29) activeWk = weeklyGroups['Week 5'] ? 'Week 5' : 'Week 4';
-    
-    const targetGroup = weeklyGroups[activeWk] || [];
-    aggregatedRecord = computePeriodStats(targetGroup);
-    aggregatedRecord.dateLabel = `สัปดาห์ ${activeWk} ของเดือน${THAI_MONTHS_FULL[month]} พ.ศ. ${parseInt(year) + 543}`;
+    } else {
+      // Multi-month range: group strictly within selected range by ISO week
+      const rangeData = state.allData.filter(r => r.date >= start && r.date <= end);
+      const weeklyGroups = {};
+      rangeData.forEach(r => {
+        const wkKey = getYearWeek(r.date);
+        if (!weeklyGroups[wkKey]) weeklyGroups[wkKey] = [];
+        weeklyGroups[wkKey].push(r);
+      });
+      const sortedWeeks = Object.keys(weeklyGroups).sort();
+      chartData = sortedWeeks.map(wk => {
+        const stats = computePeriodStats(weeklyGroups[wk]);
+        return { x: formatShortWeek(wk), rawX: wk, ...stats };
+      });
+      data = chartData;
+      aggregatedRecord = computePeriodStats(rangeData);
+      aggregatedRecord.dateLabel = `รายสัปดาห์ ช่วงวันที่ ${formatThaiDateFull(start)} ถึง ${formatThaiDateFull(end)}`;
+    }
   } 
   
   else if (state.viewMode === 'monthly') {
-    // Monthly aggregation for the active year
-    const yearData = state.allData.filter(r => r.date.startsWith(year));
+    // Filter strictly by selected date range (if single day selected, show that selected month)
+    const isRange = start !== end;
+    const targetData = isRange
+      ? state.allData.filter(r => r.date >= start && r.date <= end)
+      : state.allData.filter(r => r.date.startsWith(`${year}-${month}`));
+
     const monthlyGroups = {};
-    yearData.forEach(r => {
-      const m = r.date.split('-')[1];
-      if (!monthlyGroups[m]) monthlyGroups[m] = [];
-      monthlyGroups[m].push(r);
+    targetData.forEach(r => {
+      const ym = r.date.slice(0, 7); // YYYY-MM
+      if (!monthlyGroups[ym]) monthlyGroups[ym] = [];
+      monthlyGroups[ym].push(r);
     });
     
-    const sortedMonths = Object.keys(monthlyGroups).sort();
-    chartData = sortedMonths.map(m => {
-      const group = monthlyGroups[m];
+    const sortedYearMonths = Object.keys(monthlyGroups).sort();
+    chartData = sortedYearMonths.map(ym => {
+      const [yPart, mPart] = ym.split('-');
+      const group = monthlyGroups[ym];
       const stats = computePeriodStats(group);
       return {
-        x: `${THAI_MONTHS_SHORT[m]} ${String(parseInt(year) - 2000 + 43)}`,
-        rawX: m,
+        x: `${THAI_MONTHS_SHORT[mPart]} ${String(parseInt(yPart) - 2000 + 43)}`,
+        rawX: ym,
         ...stats
       };
     });
     
     data = chartData;
-    const targetGroup = monthlyGroups[month] || [];
-    aggregatedRecord = computePeriodStats(targetGroup);
-    aggregatedRecord.dateLabel = `เดือน ${THAI_MONTHS_FULL[month]} พ.ศ. ${parseInt(year) + 543}`;
+    aggregatedRecord = computePeriodStats(targetData);
+    if (!isRange || sortedYearMonths.length <= 1) {
+      aggregatedRecord.dateLabel = `เดือน ${THAI_MONTHS_FULL[month]} พ.ศ. ${parseInt(year) + 543}`;
+    } else {
+      aggregatedRecord.dateLabel = `รายเดือน ช่วงวันที่ ${formatThaiDateFull(start)} ถึง ${formatThaiDateFull(end)}`;
+    }
   } 
   
   else if (state.viewMode === 'yearly') {
-    // Yearly aggregation for all data
+    // Filter strictly by selected date range (if single day selected, show that selected year)
+    const isRange = start !== end;
+    const targetData = isRange
+      ? state.allData.filter(r => r.date >= start && r.date <= end)
+      : state.allData.filter(r => r.date.startsWith(year));
+
     const yearlyGroups = {};
-    state.allData.forEach(r => {
+    targetData.forEach(r => {
       const y = r.date.split('-')[0];
       if (!yearlyGroups[y]) yearlyGroups[y] = [];
       yearlyGroups[y].push(r);
@@ -1088,9 +1102,12 @@ function getFilteredData() {
     });
     
     data = chartData;
-    const targetGroup = yearlyGroups[year] || [];
-    aggregatedRecord = computePeriodStats(targetGroup);
-    aggregatedRecord.dateLabel = `ปี พ.ศ. ${parseInt(year) + 543}`;
+    aggregatedRecord = computePeriodStats(targetData);
+    if (!isRange || sortedYears.length <= 1) {
+      aggregatedRecord.dateLabel = `ปี พ.ศ. ${parseInt(year) + 543}`;
+    } else {
+      aggregatedRecord.dateLabel = `รายปี ช่วงวันที่ ${formatThaiDateFull(start)} ถึง ${formatThaiDateFull(end)}`;
+    }
   }
   return { data, chartData, aggregatedRecord };
 }
@@ -1480,16 +1497,18 @@ function updateCharts(chartData) {
   if (subWwBanner) subWwBanner.textContent = `เดือน${monthStats.monthLabel} (รวม ${formatVal(monthStats.ww_qty_total, 0)} ลบ.ม. จาก ${monthStats.ww_days_count || 0} วัน)`;
   if (wwBannerEl) wwBannerEl.classList.toggle('active-mode', isWwMonthAvg);
 
-  const wwChartDataset = (isWwMonthAvg && (state.viewMode === 'daily' || state.viewMode === 'weekly'))
+  const isSingleDay = state.startDate === state.endDate;
+  const wwChartDataset = (isWwMonthAvg && state.viewMode === 'daily' && isSingleDay)
     ? monthStats.monthChartData
     : chartData;
   const wwCategories = wwChartDataset.map(c => c.x);
+  const useWwDailyAvgField = isWwMonthAvg && (state.viewMode === 'weekly' || state.viewMode === 'monthly' || state.viewMode === 'yearly');
 
   const wwQtySeries = [
     {
       name: isWwMonthAvg ? 'น้ำเสียรวมเฉลี่ย (ลบ.ม./วัน)' : 'น้ำเสียรวมเข้าระบบ',
       type: isWwQtyLine ? 'line' : 'column',
-      data: wwChartDataset.map(c => (isWwMonthAvg && isPeriodAggregated) ? c.ww_qty_daily_avg : c.ww_qty_total)
+      data: wwChartDataset.map(c => useWwDailyAvgField ? c.ww_qty_daily_avg : c.ww_qty_total)
     },
     {
       name: 'เกณฑ์สัญญาขั้นต่ำ',
@@ -1497,7 +1516,7 @@ function updateCharts(chartData) {
       data: wwChartDataset.map(c => (isWwMonthAvg || state.viewMode === 'daily') ? STANDARDS.wwMinContract : (c.ww_qty_min || (STANDARDS.wwMinContract * (state.viewMode === 'weekly' ? 7 : (state.viewMode === 'monthly' ? 30 : 365)))))
     }
   ];
-  const wwQtyAnnotations = (isWwMonthAvg && !isPeriodAggregated && monthStats.ww_qty_daily_avg !== null) ? {
+  const wwQtyAnnotations = (isWwMonthAvg && state.viewMode === 'daily' && monthStats.ww_qty_daily_avg !== null) ? {
     yaxis: [{
       y: monthStats.ww_qty_daily_avg,
       borderColor: '#3b82f6',
@@ -1555,9 +1574,9 @@ function updateCharts(chartData) {
         const item = wwChartDataset[dataPointIndex];
         if (!item) return '';
         const unitStr = isWwMonthAvg ? 'ลบ.ม./วัน' : 'ลบ.ม.';
-        const mainVal = (isWwMonthAvg && isPeriodAggregated) ? item.ww_qty_daily_avg : item.ww_qty_total;
-        const p1Val = (isWwMonthAvg && isPeriodAggregated) ? item.ww_qty_p1_daily_avg : item.ww_qty_p1;
-        const p2Val = (isWwMonthAvg && isPeriodAggregated) ? item.ww_qty_p2_daily_avg : item.ww_qty_p2;
+        const mainVal = useWwDailyAvgField ? item.ww_qty_daily_avg : item.ww_qty_total;
+        const p1Val = useWwDailyAvgField ? item.ww_qty_p1_daily_avg : item.ww_qty_p1;
+        const p2Val = useWwDailyAvgField ? item.ww_qty_p2_daily_avg : item.ww_qty_p2;
         const minVal = (isWwMonthAvg || state.viewMode === 'daily') ? STANDARDS.wwMinContract : item.ww_qty_min;
         return '<div class="custom-tooltip">' +
           '<div><b>ช่วงเวลา:</b> ' + item.x + '</div>' +
@@ -1702,16 +1721,17 @@ function updateCharts(chartData) {
   if (subWaterBanner) subWaterBanner.textContent = `เดือน${monthStats.monthLabel} (รวม ${formatVal(monthStats.w_qty_total, 0)} ลบ.ม. จาก ${monthStats.w_days_count || 0} วัน)`;
   if (waterBannerEl) waterBannerEl.classList.toggle('active-mode', isWaterMonthAvg);
 
-  const wChartDataset = (isWaterMonthAvg && (state.viewMode === 'daily' || state.viewMode === 'weekly'))
+  const wChartDataset = (isWaterMonthAvg && state.viewMode === 'daily' && isSingleDay)
     ? monthStats.monthChartData
     : chartData;
   const wCategories = wChartDataset.map(c => c.x);
+  const useWDailyAvgField = isWaterMonthAvg && (state.viewMode === 'weekly' || state.viewMode === 'monthly' || state.viewMode === 'yearly');
 
   const wQtySeries = [
     {
       name: isWaterMonthAvg ? 'น้ำจ่ายรวมเฉลี่ย (ลบ.ม./วัน)' : 'น้ำประปาจ่ายรวม',
       type: isWaterQtyLine ? 'line' : 'column',
-      data: wChartDataset.map(c => (isWaterMonthAvg && isPeriodAggregated) ? c.w_qty_daily_avg : c.w_qty_total)
+      data: wChartDataset.map(c => useWDailyAvgField ? c.w_qty_daily_avg : c.w_qty_total)
     },
     {
       name: 'เกณฑ์สัญญาขั้นต่ำ',
@@ -1719,7 +1739,7 @@ function updateCharts(chartData) {
       data: wChartDataset.map(c => (isWaterMonthAvg || state.viewMode === 'daily') ? STANDARDS.wMinContract : (c.w_qty_min || (STANDARDS.wMinContract * (state.viewMode === 'weekly' ? 7 : (state.viewMode === 'monthly' ? 30 : 365)))))
     }
   ];
-  const wQtyAnnotations = (isWaterMonthAvg && !isPeriodAggregated && monthStats.w_qty_daily_avg !== null) ? {
+  const wQtyAnnotations = (isWaterMonthAvg && state.viewMode === 'daily' && monthStats.w_qty_daily_avg !== null) ? {
     yaxis: [{
       y: monthStats.w_qty_daily_avg,
       borderColor: '#0284c7',
@@ -1775,9 +1795,9 @@ function updateCharts(chartData) {
         const item = wChartDataset[dataPointIndex];
         if (!item) return '';
         const unitStr = isWaterMonthAvg ? 'ลบ.ม./วัน' : 'ลบ.ม.';
-        const mainVal = (isWaterMonthAvg && isPeriodAggregated) ? item.w_qty_daily_avg : item.w_qty_total;
-        const p100Val = (isWaterMonthAvg && isPeriodAggregated) ? item.w_qty_p100_daily_avg : item.w_qty_p100;
-        const p150Val = (isWaterMonthAvg && isPeriodAggregated) ? item.w_qty_p150_daily_avg : item.w_qty_p150;
+        const mainVal = useWDailyAvgField ? item.w_qty_daily_avg : item.w_qty_total;
+        const p100Val = useWDailyAvgField ? item.w_qty_p100_daily_avg : item.w_qty_p100;
+        const p150Val = useWDailyAvgField ? item.w_qty_p150_daily_avg : item.w_qty_p150;
         const minVal = (isWaterMonthAvg || state.viewMode === 'daily') ? STANDARDS.wMinContract : item.w_qty_min;
         return '<div class="custom-tooltip">' +
           '<div><b>ช่วงเวลา:</b> ' + item.x + '</div>' +
@@ -1802,16 +1822,17 @@ function updateCharts(chartData) {
   if (subRawBanner) subRawBanner.textContent = `เดือน${monthStats.monthLabel} (รวม ${formatVal(monthStats.raw_qty_total, 0)} ลบ.ม. จาก ${monthStats.raw_days_count || 0} วัน)`;
   if (rawBannerEl) rawBannerEl.classList.toggle('active-mode', isRawMonthAvg);
 
-  const rawChartDataset = (isRawMonthAvg && (state.viewMode === 'daily' || state.viewMode === 'weekly'))
+  const rawChartDataset = (isRawMonthAvg && state.viewMode === 'daily' && isSingleDay)
     ? monthStats.monthChartData
     : chartData;
   const rawCategories = rawChartDataset.map(c => c.x);
+  const useRawDailyAvgField = isRawMonthAvg && (state.viewMode === 'weekly' || state.viewMode === 'monthly' || state.viewMode === 'yearly');
 
   const rawIntakeSeries = [{
     name: isRawMonthAvg ? 'น้ำดิบรวมเฉลี่ย (ลบ.ม./วัน)' : 'น้ำดิบเข้าระบบรวม',
-    data: rawChartDataset.map(c => (isRawMonthAvg && isPeriodAggregated) ? c.raw_qty_daily_avg : c.raw_qty_total)
+    data: rawChartDataset.map(c => useRawDailyAvgField ? c.raw_qty_daily_avg : c.raw_qty_total)
   }];
-  const rawAnnotations = (isRawMonthAvg && !isPeriodAggregated && monthStats.raw_qty_daily_avg !== null) ? {
+  const rawAnnotations = (isRawMonthAvg && state.viewMode === 'daily' && monthStats.raw_qty_daily_avg !== null) ? {
     yaxis: [{
       y: monthStats.raw_qty_daily_avg,
       borderColor: '#0d9488',
@@ -1865,10 +1886,10 @@ function updateCharts(chartData) {
         const item = rawChartDataset[dataPointIndex];
         if (!item) return '';
         const unitStr = isRawMonthAvg ? 'ลบ.ม./วัน' : 'ลบ.ม.';
-        const mainVal = (isRawMonthAvg && isPeriodAggregated) ? item.raw_qty_daily_avg : item.raw_qty_total;
-        const p1Val = (isRawMonthAvg && isPeriodAggregated) ? item.raw_qty_p1_daily_avg : item.raw_qty_p1;
-        const p2Val = (isRawMonthAvg && isPeriodAggregated) ? item.raw_qty_p2_daily_avg : item.raw_qty_p2;
-        const p3Val = (isRawMonthAvg && isPeriodAggregated) ? item.raw_qty_p3_daily_avg : item.raw_qty_p3;
+        const mainVal = useRawDailyAvgField ? item.raw_qty_daily_avg : item.raw_qty_total;
+        const p1Val = useRawDailyAvgField ? item.raw_qty_p1_daily_avg : item.raw_qty_p1;
+        const p2Val = useRawDailyAvgField ? item.raw_qty_p2_daily_avg : item.raw_qty_p2;
+        const p3Val = useRawDailyAvgField ? item.raw_qty_p3_daily_avg : item.raw_qty_p3;
         return '<div class="custom-tooltip">' +
           '<div><b>ช่วงเวลา:</b> ' + item.x + '</div>' +
           '<div style="color:#0d9488"><b>ปริมาณน้ำดิบรวม:</b> ' + formatVal(mainVal, 0) + ' ' + unitStr + '</div>' +
